@@ -6,3 +6,4 @@ description = "Scan a file or block device for non-zero data"
 
 [dependencies]
 clap = "4.5.46"
+rust_decimal = "1.37.2"

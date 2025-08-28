@@ -5,6 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use clap::builder::{PathBufValueParser, RangedU64ValueParser};
 use clap::{Arg, Command};
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
 
 fn main() {
     let matches = Command::new(env!("CARGO_PKG_NAME"))
@@ -45,13 +47,14 @@ fn main() {
     let mut f = File::open(path).expect("failed to open file");
     let mut buf = vec![0u8; buf_size];
     let _ = f.read(&mut buf); // initial read to prime the underlying device (e.g. have an HDD spin up)
+    let total_length = f.seek(SeekFrom::End(0)).unwrap();
 
     let skipped = match skip {
         None => {0usize}
         Some(x) => {*x}
     };
     f.seek(SeekFrom::Start(skipped as u64)).expect("seek failed");
-    println!("Starting as position {skipped}");
+    println!("Starting as position {skipped} of {total_length}");
 
     let start_time = SystemTime::now();
     let mut last_progress = start_time;
@@ -80,17 +83,27 @@ fn main() {
             let overall_mib = overall_position / 1024 / 1024;
             let gib = overall_mib / 1024;
 
-            let overall_duration = start_time.elapsed().unwrap();
-            let seconds = overall_duration.as_secs() % 60;
-            let minutes = (overall_duration.as_secs() / 60) % 60;
-            let hours = (overall_duration.as_secs() / 60) / 60;
+            let overall_duration = start_time.elapsed().unwrap().as_secs();
+            let seconds = overall_duration % 60;
+            let minutes = (overall_duration / 60) % 60;
+            let hours = (overall_duration / 60) / 60;
 
-            let avg_mib_per_second = (overall_mib as u64) / overall_duration.as_secs();
+            let avg_mib_per_second = (overall_mib as u64) / overall_duration;
             let curr_mib_per_second = ((bytes_per_interval / 1024 / 1024) as u64) / interval;
 
             let absolute_pos = overall_position + skipped;
+            let overall_percentage = (Decimal::from(absolute_pos) / Decimal::from(total_length)).to_f32().unwrap() * 100.0;
 
-            eprintln!("{overall_mib} MiB / {gib} GiB scanned in {hours:02}:{minutes:02}:{seconds:02} ({curr_mib_per_second}|{avg_mib_per_second} MiB/s curr|avg) @ {absolute_pos}");
+            let bytes_per_second = (overall_position as u64) / overall_duration;
+            let bytes_left = total_length - (overall_position as u64);
+            let seconds_left = bytes_left / bytes_per_second;
+            let eta_seconds = seconds_left % 60;
+            let eta_minutes = (seconds_left / 60) % 60;
+            let eta_hours = (seconds_left / 60) / 60;
+
+            eprintln!("[progress] {overall_mib} MiB ({gib} GiB) scanned in {hours:02}:{minutes:02}:{seconds:02} \
+            ({curr_mib_per_second}|{avg_mib_per_second} MiB/s curr|avg) @ {absolute_pos}, \
+            {overall_percentage:.2}%, ETA {eta_hours:02}:{eta_minutes:02}:{eta_seconds:02}");
 
             last_progress = SystemTime::now();
             bytes_per_interval = 0;
